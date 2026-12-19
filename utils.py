@@ -1,112 +1,33 @@
-"""Các hàm dùng chung của Nhóm 04. Dùng trong notebook: from utils import *"""
-import pandas as pd
-from sklearn.cluster import KMeans
-from sklearn.metrics import silhouette_score
+"""Các hàm dùng chung của Nhóm 04."""
 
-__all__ = ["nguon", "dem_ngoai_lai", "danh_gia_k", "chia_cum", "chan_dung", "bang_chan_dung"]
-
-
-def nguon(cot, cot_census):
-    """Trả về nguồn gốc của một biến trong Master_Data, dùng để lập từ điển dữ liệu.
-    Args:
-        cot: tên cột cần tra nguồn.
-        cot_census: danh sách tên các cột của bảng Census (ví dụ census.columns).
-    Returns:
-        "ACSI / Census" cho ZIPCODE (khóa ghép bảng), "Calculated" cho 2 biến tự tính
-        (POVERTY_RATE, RENT_INCOME_RATIO), "Census" nếu cột thuộc bảng Census, còn lại là "ACSI".
-    Người viết: Lê Gia Bảo Linh """
-    if cot == "ZIPCODE":
-        return "ACSI / Census"
-    if cot in ["POVERTY_RATE", "RENT_INCOME_RATIO"]:
-        return "Calculated"
-    if cot in cot_census:
-        return "Census"
-    return "ACSI"
-
-
-def dem_ngoai_lai(X, cot):
-    """Đếm ngoại lai theo quy tắc IQR: ngoài khoảng [Q1 - 1,5·IQR; Q3 + 1,5·IQR].
-    Args:
-        X: DataFrame chứa dữ liệu.
-        cot: danh sách tên các cột số cần kiểm tra.
-    Returns:
-        DataFrame mỗi dòng là một cột, gồm Q1, Q3, can_duoi, can_tren, so_ngoai_lai và ty_le (%).
-    Người viết: Lê Gia Bảo Linh"""
-    q1 = X[cot].quantile(0.25)
-    q3 = X[cot].quantile(0.75)
-    iqr = q3 - q1
-    can_duoi = q1 - 1.5 * iqr
-    can_tren = q3 + 1.5 * iqr
-    so_ngoai_lai = ((X[cot] < can_duoi) | (X[cot] > can_tren)).sum()
-    return pd.DataFrame({"Q1": q1, "Q3": q3, "can_duoi": can_duoi, "can_tren": can_tren, "so_ngoai_lai": so_ngoai_lai, "ty_le": so_ngoai_lai / len(X) * 100}).round(2)
-
-
-def danh_gia_k(X, ds_k, random_state=42):
-    """Chạy K-Means với từng giá trị K để chọn số cụm bằng Elbow và Silhouette.
-    Args:
-        X: dữ liệu đã chuẩn hóa.
-        ds_k: các giá trị K cần thử, ví dụ range(2, 11).
-        random_state: số cố định để kết quả tái lập được.
-    Returns:
-        DataFrame gồm cột k, inertia (cho Elbow) và silhouette (độ tách cụm, càng cao càng tốt).
-    Người viết: Lê Gia Bảo Linh"""
-    ket_qua = []
-    for k in ds_k:
-        model = KMeans(n_clusters=k, random_state=random_state, n_init=10)
-        nhan = model.fit_predict(X)
-        ket_qua.append({"k": k, "inertia": model.inertia_, "silhouette": silhouette_score(X, nhan)})
-    return pd.DataFrame(ket_qua)
-
-
-def chia_cum(X, k, random_state=42):
-    """Chia dữ liệu thành k cụm bằng K-Means.
-    Args:
-        X: dữ liệu đã chuẩn hóa.
-        k: số cụm.
-        random_state: số cố định để kết quả tái lập được.
-    Returns:
-        Mảng nhãn cụm (0 đến k-1) của từng khách hàng, theo thứ tự dòng của X.
-    Người viết: Lê Gia Bảo Linh"""
-    return KMeans(n_clusters=k, random_state=random_state, n_init=10).fit_predict(X)
-
-
-def chan_dung(X, nhan):
-    """Mô tả từng cụm bằng trung bình và trung vị của các biến.
-    Args:
-        X: DataFrame các biến gốc (chưa chuẩn hóa).
-        nhan: nhãn cụm của từng dòng, cùng độ dài với X.
-    Returns:
-        DataFrame trung bình và trung vị của từng biến theo cụm, làm tròn 2 chữ số.
-    Người viết: Lê Gia Bảo Linh"""
-    return X.assign(Cluster=nhan).groupby("Cluster").agg(["mean", "median"]).round(2)
-
-
-def bang_chan_dung(df, cot):
-    """Lập bảng chân dung từng cụm để xuất báo cáo.
-    Args:
-        df: DataFrame có cột Cluster (nhãn cụm).
-        cot: danh sách các biến cần tính trung bình.
-    Returns:
-        DataFrame gồm Customers (số khách), trung bình các biến trong cot và Percentage (% khách mỗi cụm).
-    Người viết: Lê Gia Bảo Linh"""
-    bang = df.groupby("Cluster")[cot].mean()
-    bang.insert(0, "Customers", df["Cluster"].value_counts().sort_index())
-    bang["Percentage"] = bang["Customers"] / len(df) * 100
-    return bang
-    """Hàm thu thập Census và đánh giá hồi quy của Lê Mỹ Diệu My."""
 import time
 from io import BytesIO
+from pathlib import Path
 from zipfile import ZipFile
+
 import pandas as pd
 import requests
+from sklearn.cluster import KMeans
+from sklearn.ensemble import RandomForestClassifier
+from sklearn.linear_model import LogisticRegression
+from sklearn.metrics import accuracy_score, precision_score, recall_score, f1_score, silhouette_score
+from sklearn.tree import DecisionTreeClassifier
 
-# Giữ các tên hàm đã có khi dán phần này vào cuối utils.py chung.
-if "__all__" not in globals():
-    __all__ = []
-__all__ += ["lay_json", "chon_bang", "doc_zip", "kiem_tra_census", "tai_census", "danh_gia_hoi_quy"]
+__all__ = [
+    "lay_json", "chon_bang", "doc_zip", "kiem_tra_census", "tai_census",
+    "nguon", "dem_ngoai_lai",
+    "chuan_bi_du_lieu_eda", "thong_ke_theo_nhom", "tinh_tuong_quan_eda",
+    "tong_hop_theo_zip_eda", "luu_ket_qua", "phan_nhom_theo_zip", "lap_bang_tan_suat",
+    "danh_gia_k", "chia_cum", "chan_dung", "bang_chan_dung",
+    "huan_luyen_mo_hinh", "danh_gia_phan_lop",
+    "danh_gia_hoi_quy"
+]
 
 API = "https://api.ipums.org"
 tham_so = {"collection": "nhgis", "version": 2}
+
+
+# 01. Thu thập dữ liệu
 
 def lay_json(duong_dan, headers):
     """Đọc thông tin từ IPUMS NHGIS.
@@ -177,7 +98,7 @@ def doc_zip(noi_dung, ma):
     for bang_tiep in bang[1:]:
         df = df.merge(bang_tiep, on="GISJOIN", validate="one_to_one")
     df["ZIPCODE"] = df["GISJOIN"].str[-5:]
-    # Giữ phạm vi 50 bang và Washington, D.C. như tệp Excel đã lưu.
+    # Giữ phạm vi của bản đã lưu, chỉ lấy mã ZCTA từ 01000 trở lên.
     df = df.loc[df["ZIPCODE"].astype(int) >= 1000, ["ZIPCODE"] + list(doi_ten)]
     df = df.rename(columns=doi_ten).sort_values("ZIPCODE").reset_index(drop=True)
     kiem_tra_census(df)
@@ -214,7 +135,7 @@ def tai_census(api_key):
     lua_chon, ma = chon_bang(headers)
     don = {"datasets": lua_chon, "dataFormat": "csv_no_header",
            "breakdownAndDataTypeLayout": "single_file"}
-    r = requests.post(API + "/extracts", headers=headers, params=tham_so, json=don, timeout=60)
+    r = requests.post(API + "/extracts/", headers=headers, params=tham_so, json=don, timeout=60)
     r.raise_for_status()
     so_don = r.json()["number"]
 
@@ -233,36 +154,44 @@ def tai_census(api_key):
             break
     raise RuntimeError("NHGIS chưa hoàn tất đơn.")
 
-def danh_gia_hoi_quy(ten, y_that, y_du_bao):
-    """Tính sai số và R² của mô hình dự báo điểm REPUR.
+
+# 02. Xử lý dữ liệu
+
+def nguon(cot, cot_census):
+    """Trả về nguồn gốc của một biến trong Master_Data, dùng để lập từ điển dữ liệu.
     Args:
-        ten: Tên mô hình hồi quy.
-        y_that: Điểm REPUR thực tế của tập kiểm tra.
-        y_du_bao: Điểm dự báo theo cùng thứ tự với y_that.
+        cot: tên cột cần tra nguồn.
+        cot_census: danh sách tên các cột của bảng Census (ví dụ census.columns).
     Returns:
-        Chuỗi gồm tên mô hình, MAE, RMSE và R² làm tròn đến 3 chữ số thập phân.
-    Người viết: Lê Mỹ Diệu My
-    """
-    from sklearn.metrics import mean_absolute_error, mean_squared_error, r2_score
+        "ACSI / Census" cho ZIPCODE (khóa ghép bảng), "Calculated" cho 3 biến tự tính
+        (POVERTY_RATE, RENT_INCOME_RATIO, ANNUAL_RENT), "Census" nếu cột thuộc bảng Census, còn lại là "ACSI".
+    Người viết: Lê Gia Bảo Linh """
+    if cot == "ZIPCODE":
+        return "ACSI / Census"
+    if cot in ["POVERTY_RATE", "RENT_INCOME_RATIO", "ANNUAL_RENT"]:
+        return "Calculated"
+    if cot in cot_census:
+        return "Census"
+    return "ACSI"
 
-    mae = mean_absolute_error(y_that, y_du_bao)
-    rmse = mean_squared_error(y_that, y_du_bao) ** 0.5
-    r2 = r2_score(y_that, y_du_bao)
-    return f"{ten}\nMAE: {mae:.3f}\nRMSE: {rmse:.3f}\nR²: {r2:.3f}"
+def dem_ngoai_lai(X, cot):
+    """Đếm ngoại lai theo quy tắc IQR: ngoài khoảng [Q1 - 1,5·IQR; Q3 + 1,5·IQR].
+    Args:
+        X: DataFrame chứa dữ liệu.
+        cot: danh sách tên các cột số cần kiểm tra.
+    Returns:
+        DataFrame mỗi dòng là một cột, gồm Q1, Q3, can_duoi, can_tren, so_ngoai_lai và ty_le (%).
+    Người viết: Lê Gia Bảo Linh"""
+    q1 = X[cot].quantile(0.25)
+    q3 = X[cot].quantile(0.75)
+    iqr = q3 - q1
+    can_duoi = q1 - 1.5 * iqr
+    can_tren = q3 + 1.5 * iqr
+    so_ngoai_lai = ((X[cot] < can_duoi) | (X[cot] > can_tren)).sum()
+    return pd.DataFrame({"Q1": q1, "Q3": q3, "can_duoi": can_duoi, "can_tren": can_tren, "so_ngoai_lai": so_ngoai_lai, "ty_le": so_ngoai_lai / len(X) * 100}).round(2)
 
 
-from pathlib import Path
-import pandas as pd
-
-__all__ = [
-    "chuan_bi_du_lieu_eda",
-    "thong_ke_theo_nhom",
-    "tinh_tuong_quan_eda",
-    "tong_hop_theo_zip_eda",
-    "luu_ket_qua",
-    "lap_bang_tan_suat",
-    "phan_nhom_theo_zip"
-]
+# 03. Khám phá và trực quan hóa dữ liệu
 
 def chuan_bi_du_lieu_eda(data, cot, cot_so=None, bo_thieu=True):
     """
@@ -298,7 +227,6 @@ def chuan_bi_du_lieu_eda(data, cot, cot_so=None, bo_thieu=True):
 
     return ket_qua
 
-
 def thong_ke_theo_nhom(data, cot_nhom, cot_gia_tri):
     """
     Tính số lượng, trung bình và trung vị của một biến theo từng nhóm.
@@ -324,7 +252,6 @@ def thong_ke_theo_nhom(data, cot_nhom, cot_gia_tri):
     )
 
     return ket_qua.round(2)
-
 
 def tinh_tuong_quan_eda(data, cot_x, cot_y, phuong_phap="spearman"):
     """
@@ -359,7 +286,6 @@ def tinh_tuong_quan_eda(data, cot_x, cot_y, phuong_phap="spearman"):
     return du_lieu[cot_x].corr(
         du_lieu[cot_y], method=phuong_phap
     )
-
 
 def tong_hop_theo_zip_eda(data, cot_zip, cot_khu_vuc,
                           cot_khach_hang):
@@ -451,7 +377,6 @@ def tong_hop_theo_zip_eda(data, cot_zip, cot_khu_vuc,
 
     return ket_qua
 
-
 def luu_ket_qua(data, duong_dan, ten_sheet="Ket_qua"):
     """
     Lưu một hoặc nhiều bảng kết quả của bài thành tệp CSV hoặc Excel.
@@ -542,7 +467,6 @@ def phan_nhom_theo_zip(data, cot_zip, cot_gia_tri, ten_nhom="NHOM", so_nhom=4):
 
     return bang_zip
 
-
 def lap_bang_tan_suat(data, cot_hang, cot_cot, ds_hang=None, ds_cot=None):
     """
     Lập bảng tần suất giữa hai biến phân loại.
@@ -574,19 +498,60 @@ def lap_bang_tan_suat(data, cot_hang, cot_cot, ds_hang=None, ds_cot=None):
     return bang
 
 
-__all__ += [
-    "huan_luyen_mo_hinh",
-    "danh_gia_phan_lop"
-]
-from sklearn.linear_model import LogisticRegression
-from sklearn.tree import DecisionTreeClassifier
-from sklearn.ensemble import RandomForestClassifier
-from sklearn.metrics import (
-    accuracy_score,
-    precision_score,
-    recall_score,
-    f1_score
-)
+# 04. Phân cụm
+
+def danh_gia_k(X, ds_k, random_state=42):
+    """Chạy K-Means với từng giá trị K để chọn số cụm bằng Elbow và Silhouette.
+    Args:
+        X: dữ liệu đã chuẩn hóa.
+        ds_k: các giá trị K cần thử, ví dụ range(2, 11).
+        random_state: số cố định để kết quả tái lập được.
+    Returns:
+        DataFrame gồm cột k, inertia (cho Elbow) và silhouette (độ tách cụm, càng cao càng tốt).
+    Người viết: Lê Gia Bảo Linh"""
+    ket_qua = []
+    for k in ds_k:
+        model = KMeans(n_clusters=k, random_state=random_state, n_init=10)
+        nhan = model.fit_predict(X)
+        ket_qua.append({"k": k, "inertia": model.inertia_, "silhouette": silhouette_score(X, nhan)})
+    return pd.DataFrame(ket_qua)
+
+def chia_cum(X, k, random_state=42):
+    """Chia dữ liệu thành k cụm bằng K-Means.
+    Args:
+        X: dữ liệu đã chuẩn hóa.
+        k: số cụm.
+        random_state: số cố định để kết quả tái lập được.
+    Returns:
+        Mảng nhãn cụm (0 đến k-1) của từng khách hàng, theo thứ tự dòng của X.
+    Người viết: Lê Gia Bảo Linh"""
+    return KMeans(n_clusters=k, random_state=random_state, n_init=10).fit_predict(X)
+
+def chan_dung(X, nhan):
+    """Mô tả từng cụm bằng trung bình và trung vị của các biến.
+    Args:
+        X: DataFrame các biến gốc (chưa chuẩn hóa).
+        nhan: nhãn cụm của từng dòng, cùng độ dài với X.
+    Returns:
+        DataFrame trung bình và trung vị của từng biến theo cụm, làm tròn 2 chữ số.
+    Người viết: Lê Gia Bảo Linh"""
+    return X.assign(Cluster=nhan).groupby("Cluster").agg(["mean", "median"]).round(2)
+
+def bang_chan_dung(df, cot):
+    """Lập bảng chân dung từng cụm để xuất báo cáo.
+    Args:
+        df: DataFrame có cột Cluster (nhãn cụm).
+        cot: danh sách các biến cần tính trung bình.
+    Returns:
+        DataFrame gồm Customers (số khách), trung bình các biến trong cot và Percentage (% khách mỗi cụm).
+    Người viết: Lê Gia Bảo Linh"""
+    bang = df.groupby("Cluster")[cot].mean()
+    bang.insert(0, "Customers", df["Cluster"].value_counts().sort_index())
+    bang["Percentage"] = bang["Customers"] / len(df) * 100
+    return bang
+
+
+# 05. Phân lớp
 
 def huan_luyen_mo_hinh(X_train_processed, y_train):
     """Huấn luyện ba mô hình phân lớp.
@@ -611,7 +576,6 @@ def huan_luyen_mo_hinh(X_train_processed, y_train):
 
     return mo_hinh
 
-
 def danh_gia_phan_lop(ten, y_test, y_pred):
     """Đánh giá kết quả dự đoán của mô hình phân lớp.
 
@@ -626,3 +590,23 @@ def danh_gia_phan_lop(ten, y_test, y_pred):
     Người viết: Lê Ngọc Minh Hiếu
     """
     return {"Mô hình": ten, "Accuracy": accuracy_score(y_test, y_pred), "Precision": precision_score(y_test, y_pred, pos_label=1, zero_division=0), "Recall": recall_score(y_test, y_pred, pos_label=1, zero_division=0), "F1": f1_score(y_test, y_pred, pos_label=1, zero_division=0)}
+
+
+# 06. Hồi quy
+
+def danh_gia_hoi_quy(ten, y_that, y_du_bao):
+    """Tính sai số và R² của mô hình dự báo điểm REPUR.
+    Args:
+        ten: Tên mô hình hồi quy.
+        y_that: Điểm REPUR thực tế của tập kiểm tra.
+        y_du_bao: Điểm dự báo theo cùng thứ tự với y_that.
+    Returns:
+        Chuỗi gồm tên mô hình, MAE, RMSE và R² làm tròn đến 3 chữ số thập phân.
+    Người viết: Lê Mỹ Diệu My
+    """
+    from sklearn.metrics import mean_absolute_error, mean_squared_error, r2_score
+
+    mae = mean_absolute_error(y_that, y_du_bao)
+    rmse = mean_squared_error(y_that, y_du_bao) ** 0.5
+    r2 = r2_score(y_that, y_du_bao)
+    return f"{ten}\nMAE: {mae:.3f}\nRMSE: {rmse:.3f}\nR²: {r2:.3f}"
