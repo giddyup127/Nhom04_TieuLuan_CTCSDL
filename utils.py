@@ -497,6 +497,7 @@ def bang_chan_dung(df, cot):
     Người viết: Lê Gia Bảo Linh"""
     bang = df.groupby("Cluster")[cot].mean()
     bang.insert(0, "Customers", df["Cluster"].value_counts().sort_index())
+    bang.insert(0, "Tên cụm", bang.index.map({0: "Thu nhập cao, trải nghiệm tốt", 1: "Trải nghiệm chưa tốt", 2: "KH tại khu vực có điều kiện kinh tế khó khăn", 3: "Đánh giá dịch vụ tích cực, thu nhập khá"}))
     bang["Percentage"] = bang["Customers"] / len(df) * 100
     return bang
 
